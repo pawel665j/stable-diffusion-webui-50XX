@@ -1,9 +1,10 @@
 @echo off
 
+set HF_ENDPOINT=https://hf-mirror.com
 set PYTHON=
 set GIT=
 set VENV_DIR=
-set COMMANDLINE_ARGS=--cuda-malloc --skip-install --skip-torch-cuda-test --attention-sdpa --model-dtype-map model_dtype_map.json
+set COMMANDLINE_ARGS=--cuda-malloc --skip-install --attention-sdpa --model-dtype-map model_dtype_map.json
 
 @REM Uncomment following code to reference an existing A1111 checkout.
 @REM set A1111_HOME=Your A1111 checkout dir

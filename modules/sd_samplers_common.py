@@ -277,8 +277,26 @@ class Sampler:
         state.sampling_steps = steps
         state.sampling_step = 0
 
+        # Log generation parameters for speed benchmarking
+        p = self.p
+        _gen_info = None
+        if p is not None:
+            sampler_name = self.config.name if self.config else 'unknown'
+            scheduler_name = getattr(p, 'scheduler', 'Automatic') or 'Automatic'
+            width, height = p.width, p.height
+            pixels = width * height
+            import time
+            _gen_start_time = time.time()
+            _gen_info = {
+                'log_prefix': f"[GEN] {width}x{height} ({pixels:,} px) | {sampler_name} | {scheduler_name} | {steps} steps",
+                'start_time': _gen_start_time,
+                'pixels': pixels,
+                'steps': steps,
+            }
+
         try:
-            return func()
+            result = func()
+            return result
         except RecursionError:
             print(
                 'Encountered RecursionError during sampling, returning last latent. '
@@ -288,6 +306,17 @@ class Sampler:
             return self.last_latent
         except InterruptedException:
             return self.last_latent
+        finally:
+            # Log speed at completion
+            if _gen_info is not None:
+                import time
+                elapsed = time.time() - _gen_info['start_time']
+                ms_per_step = (elapsed / _gen_info['steps']) * 1000 if _gen_info['steps'] > 0 else 0
+                if elapsed > 0:
+                    px_per_sec = _gen_info['pixels'] / elapsed
+                    print(f"[GEN] {_gen_info['log_prefix']} | {elapsed:.1f}s | {ms_per_step:.0f} ms/step | {px_per_sec:,.0f} px/sec")
+                else:
+                    print(f"[GEN] {_gen_info['log_prefix']} | N/A")
 
     def number_of_needed_noises(self, p):
         return p.steps

@@ -9,6 +9,7 @@ from modules.script_callbacks import ExtraNoiseParams, extra_noise_callback
 from modules.shared import opts
 import modules.shared as shared
 from backend.sampling.sampling_function import sampling_prepare, sampling_cleanup
+from backend.modules import k_diffusion_flux_realistic
 
 
 samplers_k_diffusion = [
@@ -41,6 +42,13 @@ samplers_k_diffusion = [
     ('Flow DPM++ 2S a', 'sample_flow_dpmpp_2s_ancestral', ['k_flow_dpmpp_2s_a'], {'scheduler': 'karras', "uses_ensd": True, "second_order": True}),
     ('Flow LM2', 'sample_flow_lm2', ['k_flow_lm2'], {}),
     ('Flow DIIS', 'sample_flow_deis', ['k_flow_deis'], {}),
+    # FLUX Realistic Samplers - Optimized for realistic image quality
+    # Based on original Forge Flux Realistic samplers (removed in commit b835f24)
+    # Recommended scheduler for all: "simple"
+    ('Flux Realistic', k_diffusion_flux_realistic.sample_flux_realistic, ['flux_realistic'], {}),
+    ('Flux Realistic 1.25x Slow', k_diffusion_flux_realistic.sample_flux_realistic_1_25x, ['flux_realistic_1_25x'], {}),
+    ('Flux Realistic 1.5x Slow', k_diffusion_flux_realistic.sample_flux_realistic_1_5x, ['flux_realistic_1_5x'], {}),
+    ('Flux Realistic 2x Slow', k_diffusion_flux_realistic.sample_flux_realistic_2x, ['flux_realistic_2x'], {}),
 ]
 
 
