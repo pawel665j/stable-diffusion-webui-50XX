@@ -64,6 +64,23 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             load_state_dict(model, state_dict, ignore_start='loss.')
             return model
         if component_name.startswith('text_encoder') and cls_name in ['CLIPTextModel', 'CLIPTextModelWithProjection']:
+            # Try loading from models/CLIP/ if state_dict is empty (UNet-only models)
+            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
+                clip_dir = os.path.join(os.path.dirname(dir_path), 'models', 'CLIP')
+                if os.path.isdir(clip_dir):
+                    import safetensors.torch as st
+                    for fname in os.listdir(clip_dir):
+                        if fname.lower().endswith('.safetensors'):
+                            fpath = os.path.join(clip_dir, fname)
+                            try:
+                                loaded = st.load_file(fpath)
+                                if len(loaded) > 16:
+                                    print(f'Loading CLIP from: {fpath} ({len(loaded)} keys)')
+                                    state_dict = loaded
+                                    break
+                            except Exception as e:
+                                print(f'Failed to load {fname}: {e}')
+            
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have CLIP state dict!'
 
             from transformers import CLIPTextConfig, CLIPTextModel
@@ -83,6 +100,23 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             return model
         if cls_name == 'T5EncoderModel':
+            # Try loading from models/CLIP/ if state_dict is empty (UNet-only models)
+            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
+                clip_dir = os.path.join(os.path.dirname(dir_path), 'models', 'CLIP')
+                if os.path.isdir(clip_dir):
+                    import safetensors.torch as st
+                    for fname in os.listdir(clip_dir):
+                        if 't5' in fname.lower() and fname.lower().endswith('.safetensors'):
+                            fpath = os.path.join(clip_dir, fname)
+                            try:
+                                loaded = st.load_file(fpath)
+                                if len(loaded) > 16:
+                                    print(f'Loading T5 from: {fpath} ({len(loaded)} keys)')
+                                    state_dict = loaded
+                                    break
+                            except Exception as e:
+                                print(f'Failed to load {fname}: {e}')
+            
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have T5 state dict!'
 
             from backend.nn.t5 import IntegratedT5
@@ -538,7 +572,12 @@ def forge_loader(sd, additional_state_dicts=None):
         del state_dicts['text_encoder_2'] 
     repo_name = estimated_config.huggingface_repo
 
-    local_path = os.path.join(dir_path, 'huggingface', repo_name)
+    # Fallback for unrecognized models (huggingface_repo may be None)
+    if repo_name is None:
+        print(f'Warning: Model type not recognized, using fallback config')
+        local_path = os.path.join(dir_path, 'huggingface', 'flux1-dev')
+    else:
+        local_path = os.path.join(dir_path, 'huggingface', repo_name)
     config: dict = DiffusionPipeline.load_config(local_path)
     huggingface_components = {}
     for component_name, v in config.items():
