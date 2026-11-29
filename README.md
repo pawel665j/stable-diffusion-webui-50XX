@@ -289,6 +289,42 @@ This is a modified version optimized for NVIDIA RTX 50xx series (Blackwell archi
 | FLUX Dev 20 steps | 56s | 42s |
 | SDXL 2x speedup | — | ~2.39 it/s |
 
+### FP8 GEMM — нативные FP8-вычисления на Blackwell (sm_120)
+
+Для RTX 50xx Series (Blackwell) доступен режим FP8 GEMM — Linear-слои считаются на нативных FP8 Tensor Cores вместо BF16. Attention остаётся BF16.
+
+**Требования:**
+- GPU: RTX 50xx (compute capability 12.0 / sm_120)
+- PyTorch: 2.15.0+cu132
+- Модель: веса должны быть сохранены в `torch.float8_e4m3fn`
+
+**Включение:**
+```bat
+REM В webui-user.bat:
+set COMMANDLINE_ARGS=%COMMANDLINE_ARGS% --fp8-gemm
+
+set FORGE_FP8_GEMM=1        REM 1 = включить, 0 = выключить (для A/B тестов)
+set FORGE_FP8_WEIGHT_SCALE=1 REM 1 = использовать scale_weight из модели, 0 = scale_b=1.0
+```
+
+**Что происходит:**
+- FP8 вес + FP8 активации → `torch._scaled_mm` на Tensor Cores
+- Пересчёт активаций в FP8 стоит ~0.37 ms на слой
+- Итоговый выигрыш: **~3x быстрее** BF16 + cast (с учётом overhead квантования)
+- Attention (SDPA) остаётся BF16 — FP8 только для Linear-матмулов
+
+**Ограничения:**
+- Слои с online LoRA пропускаются (merge происходит в BF16, FP8 несовместим)
+- Per-tensor квантование → качество падает на ~3-4% (L2 error)
+- Convolutions не оптимизированы — остаются BF16
+- Если `torch._scaled_mm` падает — автоматический fallback на BF16
+
+**Как отключить для теста:**
+```bat
+set FORGE_FP8_GEMM=0
+```
+Запусти генерацию с `=1` и `=0`, сравни качество и скорость.
+
 ### Known Limitations
 - PCIe 4.0 x8 bottleneck on 5060 Ti — model reload takes ~5-12s via PCIe
 - DDR4 2400 RAM — slow CPU↔GPU memory transfers
