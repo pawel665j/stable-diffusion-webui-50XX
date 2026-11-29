@@ -28,11 +28,10 @@ def fp8_supported(device: torch.device) -> bool:
 
 def quantize_fp8(x: torch.Tensor):
     """Per-tensor quantize activations. Returns (fp8_tensor, scale_scalar)."""
-    xf = x.float()
-    amax = xf.abs().amax().clamp(min=1e-12)
-    scale = (amax / FP8_MAX).to(torch.float32)
-    x8 = (xf / scale).clamp(-FP8_MAX, FP8_MAX).to(torch.float8_e4m3fn)
-    return x8, scale
+    mn, mx = x.aminmax()
+    s = (torch.maximum(mx, -mn).float() / FP8_MAX).clamp(min=1e-12)
+    x8 = (x * (1.0 / s).to(x.dtype)).clamp(-FP8_MAX, FP8_MAX).to(torch.float8_e4m3fn)
+    return x8, s
 
 
 def _weight_scale(layer, device):
