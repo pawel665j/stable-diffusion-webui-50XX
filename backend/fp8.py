@@ -44,7 +44,8 @@ def _weight_scale(layer, device):
 
 
 def fp8_linear(layer, x: torch.Tensor):
-    """FP8 GEMM. Returns None → caller does BF16 fallback."""
+    """FP8 GEMM. Handles N-D tensors (e.g. [batch, seq_len, features]).
+    Returns None → caller does BF16 fallback."""
     global _warned
     w = layer.weight
     if w is None or w.dtype != torch.float8_e4m3fn:
@@ -60,7 +61,11 @@ def fp8_linear(layer, x: torch.Tensor):
         return None
 
     try:
-        x8, sx = quantize_fp8(x)
+        # Flatten N-D to 2D for _scaled_mm: [batch*seq, features]
+        original_shape = x.shape
+        x2d = x.reshape(-1, in_features)
+
+        x8, sx = quantize_fp8(x2d)
         sw = _weight_scale(layer, x.device)
 
         # Column-major weight — contiguous for Tensor Cores
@@ -78,9 +83,11 @@ def fp8_linear(layer, x: torch.Tensor):
 
         # Add bias if present (bias is always BF16)
         bias = getattr(layer, "bias", None)
-        if bias is not None and bias is not None:
+        if bias is not None:
             out = out + bias.to(dtype=x.dtype, device=x.device)
 
+        # Reshape back to N-D
+        out = out.reshape(*original_shape[:-1], w.shape[0])
         return out
 
     except Exception as e:
