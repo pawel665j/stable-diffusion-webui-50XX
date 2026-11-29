@@ -52,6 +52,23 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             comp._eventual_warn_about_too_long_sequence = lambda *args, **kwargs: None
             return comp
         if cls_name in ['AutoencoderKL']:
+            # Try loading from models/VAE/ if state_dict is empty
+            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
+                vae_dir = os.path.join(os.path.dirname(dir_path), 'models', 'VAE')
+                if os.path.isdir(vae_dir):
+                    import safetensors.torch as st
+                    for fname in os.listdir(vae_dir):
+                        if fname.lower().endswith('.safetensors'):
+                            fpath = os.path.join(vae_dir, fname)
+                            try:
+                                loaded = st.load_file(fpath)
+                                if len(loaded) > 16:
+                                    print(f'Loading VAE from: {fpath} ({len(loaded)} keys)')
+                                    state_dict = loaded
+                                    break
+                            except Exception as e:
+                                print(f'Failed to load VAE {fname}: {e}')
+            
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have VAE state dict!'
 
             config = IntegratedAutoencoderKL.load_config(config_path)

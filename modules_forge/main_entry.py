@@ -154,6 +154,7 @@ def refresh_models():
     module_paths = [
         os.path.abspath(os.path.join(paths.models_path, "VAE")),
         os.path.abspath(os.path.join(paths.models_path, "text_encoder")),
+        os.path.abspath(os.path.join(paths.models_path, "CLIP")),  # Flux CLIP-L, T5-XXL
     ]
 
     if isinstance(shared.cmd_opts.vae_dir, str):
@@ -161,9 +162,12 @@ def refresh_models():
     if isinstance(shared.cmd_opts.text_encoder_dir, str):
         module_paths.append(os.path.abspath(shared.cmd_opts.text_encoder_dir))
 
-    for vae_path in module_paths:
-        vae_files = find_files_with_extensions(vae_path, file_extensions)
-        module_list.update(vae_files)
+    for module_path in module_paths:
+        if os.path.isdir(module_path):
+            files = find_files_with_extensions(module_path, file_extensions)
+            if files:
+                print(f"[Modules] Found {len(files)} files in {module_path}")
+            module_list.update(files)
 
     return ckpt_list, module_list.keys()
 
