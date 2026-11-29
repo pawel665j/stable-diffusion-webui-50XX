@@ -14,27 +14,18 @@ from backend import fp8 as fp8_module
 
 
 # =============================================================================
-# FP8Linear — квантование весов на лету (on-the-fly)
+# FP8Linear — FP8 только для pre-quantized весов (совместимо с fp8_patch.py)
 # =============================================================================
 class FP8Linear(nn.Module):
     """
-    Linear layer with on-the-fly FP8 weight quantization.
+    Linear layer that uses FP8 GEMM ONLY for pre-quantized FP8 weights.
+    BF16 weights fall back to regular BF16 linear (no quality loss).
     
-    Weights are quantized to float8_e4m3fn on every forward pass.
-    On Blackwell (sm_120), quantization overhead (~1-2ms) is negligible
-    compared to FP8 GEMM (~10-20ms).
+    Compatible with fp8_patch.py which also only accelerates FP8 weights.
+    This ensures quality is never degraded — BF16 paths remain unchanged.
     
-    This approach:
-    - Uses ZERO extra memory (no FP8 buffers, no meta tensor issues)
-    - No device transfer problems during model unload/reload
-    - Works with bf16 weights from safetensors
-    - Works with pre-quantized FP8 weights
-    - Stable and simple
-    
-    Provides real speedup on Blackwell (sm_120+) via Tensor Cores using
-    torch._scaled_mm for FP8 GEMM.
-    
-    Falls back to regular bf16 Linear if FP8 is not supported.
+    On Blackwell (sm_120), FP8 weights get ~1.5-2x speedup.
+    BF16 weights use regular linear (same quality as without FP8).
     """
     
     def __init__(self, in_features, out_features, bias=True, device=None, dtype=torch.bfloat16):
@@ -53,23 +44,20 @@ class FP8Linear(nn.Module):
         w = self.weight.data
         device = w.device
         
-        # Check if FP8 GEMM is available
-        if not fp8_module.fp8_supported(device):
-            # Fallback to regular Linear
+        # Only use FP8 GEMM for pre-quantized FP8 weights
+        # BF16 weights → regular BF16 linear (no quality loss)
+        if w.dtype != torch.float8_e4m3fn:
             return nn.functional.linear(x, w, self.bias)
         
-        # Quantize weights on-the-fly (negligible overhead on Blackwell)
-        if w.dtype == torch.float8_e4m3fn:
-            # Pre-quantized weights — use directly
-            weight_fp8 = w
-            weight_scale = torch.ones(1, device=device, dtype=torch.float32)
-        else:
-            # Quantize bf16/fp16 weights to FP8
-            scale = (w.abs().max() / 448.0).clamp(min=1e-12)
-            weight_scale = scale.to(torch.float32)
-            weight_fp8 = (w / scale.to(w.dtype)).clamp(-448, 447).to(torch.float8_e4m3fn)
+        # Check if FP8 GEMM is available
+        if not fp8_module.fp8_supported(device):
+            return nn.functional.linear(x, w, self.bias)
         
-        # Quantize activations (unavoidable, same for all FP8 GEMM)
+        # Pre-quantized FP8 weights — use FP8 GEMM
+        weight_fp8 = w
+        weight_scale = torch.ones(1, device=device, dtype=torch.float32)
+        
+        # Quantize activations
         x_flat = x.view(-1, x.shape[-1])
         x_max = x_flat.abs().max().clamp(min=1e-12)
         x_scale = (x_max / 448.0).to(torch.float32)
@@ -88,7 +76,7 @@ class FP8Linear(nn.Module):
         if isinstance(out, tuple):
             out = out[0]
         
-        # Ensure output is in correct dtype (torch._scaled_mm may return float8)
+        # Ensure output is in correct dtype
         if out.dtype != x.dtype:
             out = out.to(x.dtype)
             
