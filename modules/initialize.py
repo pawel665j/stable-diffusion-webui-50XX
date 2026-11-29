@@ -12,6 +12,15 @@ def imports():
 
     import torch  # noqa: F401
     startup_timer.record("import torch")
+
+    # Patch F.linear for FP8 GEMM — must be done right after torch import, before any model loading
+    import torch.nn.functional as F
+    if not hasattr(F, '_original_linear'):
+        F._original_linear = F.linear
+        from backend.fp8_patch import _fp8_linear_impl
+        F.linear = _fp8_linear_impl
+        print("[FP8] torch.nn.functional.linear patched for FP8 GEMM")
+
     import pytorch_lightning  # noqa: F401
     startup_timer.record("import torch")
     warnings.filterwarnings(action="ignore", category=DeprecationWarning, module="pytorch_lightning")
