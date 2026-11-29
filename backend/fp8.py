@@ -2,6 +2,7 @@
 
 Linear layers computed in FP8 on Tensor Cores; attention stays BF16.
 Activations quantized per-tensor, weights already FP8 in storage.
+Only activates when weights are on GPU (CPU swap mode → skip).
 Fallback to BF16 if unsupported or LoRA active.
 """
 import os
@@ -45,10 +46,18 @@ def _weight_scale(layer, device):
 
 def fp8_linear(layer, x: torch.Tensor):
     """FP8 GEMM. Handles N-D tensors (e.g. [batch, seq_len, features]).
-    Returns None → caller does BF16 fallback."""
+    Returns None → caller does BF16 fallback.
+
+    IMPORTANT: Only runs when weight is on GPU.
+    In CPU swap mode, copying weight to GPU per-layer is slower than BF16.
+    """
     global _warned
     w = layer.weight
     if w is None or w.dtype != torch.float8_e4m3fn:
+        return None
+
+    # Skip if weight is not on GPU — PCIe copy overhead > FP8 speedup
+    if w.device.type != "cuda" or w.device != x.device:
         return None
 
     # Check alignment for Tensor Cores (K must be multiple of 16)
@@ -68,7 +77,7 @@ def fp8_linear(layer, x: torch.Tensor):
         x8, sx = quantize_fp8(x2d)
         sw = _weight_scale(layer, x.device)
 
-        # Column-major weight — contiguous for Tensor Cores
+        # Column-major weight — contiguous for Tensor Cores (already on correct device)
         w_t = w.t()
         if not w_t.is_contiguous():
             w_t = w_t.contiguous()
