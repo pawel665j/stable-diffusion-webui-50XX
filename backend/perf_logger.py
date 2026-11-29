@@ -7,14 +7,14 @@ Tracks:
 - VRAM usage
 - FP8 statistics
 
-Logs saved to .logs/ directory (not tracked by git).
+Logs saved to .gigacode/.logs/ directory (not tracked by git).
 """
 import os
 import time
 import torch
 from datetime import datetime
 
-LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), '.logs')
+LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), '.gigacode', '.logs')
 os.makedirs(LOG_DIR, exist_ok=True)
 
 
