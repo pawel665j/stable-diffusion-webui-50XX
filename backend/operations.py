@@ -6,6 +6,7 @@ import contextlib
 
 from backend import stream, memory_management, utils
 from backend.patcher.lora import merge_lora_to_weight
+from backend.fp8 import fp8_supported, fp8_linear
 
 stash: dict[str, dict[int, torch.Tensor]] = {}
 
@@ -132,6 +133,7 @@ class ForgeOperations:
             self.scale_weight = None
             self.bias = None
             self.parameters_manual_cast = current_manual_cast_enabled
+            self.use_fp8 = fp8_supported(torch.device("cuda"))
 
         def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
             if hasattr(self, 'dummy'):
@@ -145,14 +147,28 @@ class ForgeOperations:
             else:
                 super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
-        def forward(self, x):
+        def _forward_fp8(self, x):
+            """Try FP8 GEMM path. Returns None → fallback to BF16."""
+            if not self.use_fp8 or self.weight is None:
+                return None
+            if self.weight.dtype != torch.float8_e4m3fn:
+                return None
+            return fp8_linear(self, x)
+
+        def _forward_ref(self, x):
+            """Original BF16 forward path — unchanged."""
             if self.parameters_manual_cast:
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return torch.nn.functional.linear(x, weight, bias)
-            else:
-                weight, bias = get_weight_and_bias(self)
-                return torch.nn.functional.linear(x, weight, bias)
+            weight, bias = get_weight_and_bias(self)
+            return torch.nn.functional.linear(x, weight, bias)
+
+        def forward(self, x):
+            out = self._forward_fp8(x)
+            if out is not None:
+                return out
+            return self._forward_ref(x)
 
     class Conv2d(torch.nn.Conv2d):
 

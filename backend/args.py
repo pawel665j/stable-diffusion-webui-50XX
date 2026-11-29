@@ -57,6 +57,8 @@ parser.add_argument("--cuda-malloc", action="store_true")
 parser.add_argument("--cuda-stream", action="store_true")
 parser.add_argument("--pin-shared-memory", action="store_true")
 
+parser.add_argument("--fp8-gemm", action="store_true", help="Enable native FP8 GEMM for Linear layers on Blackwell (sm_120+)")
+
 parser.add_argument("--disable-gpu-warning", action="store_true")
 
 parser.add_argument("--model-dtype-map", type=str, default=None, help="Path to JSON file mapping model names/patterns to dtype (fp32, fp16, fp8-e4m3fn, fp8-e5m2, bf16, nf4)")
