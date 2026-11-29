@@ -69,6 +69,32 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                             except Exception as e:
                                 print(f'Failed to load VAE {fname}: {e}')
             
+            # Auto-download VAE if still missing
+            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
+                from backend.auto_download import auto_download_missing_components
+                print()
+                print('[AUTO] VAE not found. Attempting auto-download...')
+                success, msg = auto_download_missing_components(
+                    state_dict_keys=[],
+                    additional_modules=[],
+                    interactive=False
+                )
+                if success:
+                    print('[OK] VAE downloaded. Retrying load...')
+                    # Re-scan VAE dir
+                    import safetensors.torch as st
+                    for fname in os.listdir(vae_dir):
+                        if fname.lower().endswith('.safetensors'):
+                            fpath = os.path.join(vae_dir, fname)
+                            try:
+                                loaded = st.load_file(fpath)
+                                if len(loaded) > 16:
+                                    print(f'Loading VAE from: {fpath} ({len(loaded)} keys)')
+                                    state_dict = loaded
+                                    break
+                            except:
+                                pass
+            
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have VAE state dict!'
 
             config = IntegratedAutoencoderKL.load_config(config_path)
@@ -97,6 +123,31 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                                     break
                             except Exception as e:
                                 print(f'Failed to load {fname}: {e}')
+            
+            # Auto-download CLIP if still missing
+            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
+                from backend.auto_download import auto_download_missing_components
+                print()
+                print('[AUTO] CLIP not found. Attempting auto-download...')
+                success, msg = auto_download_missing_components(
+                    state_dict_keys=[],
+                    additional_modules=[],
+                    interactive=False
+                )
+                if success:
+                    print('[OK] CLIP downloaded. Retrying load...')
+                    import safetensors.torch as st
+                    for fname in os.listdir(clip_dir):
+                        if fname.lower().endswith('.safetensors'):
+                            fpath = os.path.join(clip_dir, fname)
+                            try:
+                                loaded = st.load_file(fpath)
+                                if len(loaded) > 16:
+                                    print(f'Loading CLIP from: {fpath} ({len(loaded)} keys)')
+                                    state_dict = loaded
+                                    break
+                            except:
+                                pass
             
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have CLIP state dict!'
 
@@ -133,6 +184,31 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                                     break
                             except Exception as e:
                                 print(f'Failed to load {fname}: {e}')
+            
+            # Auto-download T5 if still missing
+            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
+                from backend.auto_download import auto_download_missing_components
+                print()
+                print('[AUTO] T5-XXL not found. Attempting auto-download...')
+                success, msg = auto_download_missing_components(
+                    state_dict_keys=[],
+                    additional_modules=[],
+                    interactive=False
+                )
+                if success:
+                    print('[OK] T5 downloaded. Retrying load...')
+                    import safetensors.torch as st
+                    for fname in os.listdir(clip_dir):
+                        if 't5' in fname.lower() and fname.lower().endswith('.safetensors'):
+                            fpath = os.path.join(clip_dir, fname)
+                            try:
+                                loaded = st.load_file(fpath)
+                                if len(loaded) > 16:
+                                    print(f'Loading T5 from: {fpath} ({len(loaded)} keys)')
+                                    state_dict = loaded
+                                    break
+                            except:
+                                pass
             
             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have T5 state dict!'
 
