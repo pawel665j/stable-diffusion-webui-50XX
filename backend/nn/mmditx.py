@@ -13,13 +13,14 @@ import numpy as np
 import torch
 import torch.nn as nn
 from einops import rearrange, repeat
+from backend.attention import attention_function, safe_scaled_dot_product_attention
 
 def attention(q, k, v, heads, mask=None):
     """Convenience wrapper around a basic attention operation"""
     b, _, dim_head = q.shape
     dim_head //= heads
     q, k, v = map(lambda t: t.view(b, -1, heads, dim_head).transpose(1, 2), (q, k, v))
-    out = torch.nn.functional.scaled_dot_product_attention(
+    out = safe_scaled_dot_product_attention(
         q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False
     )
     return out.transpose(1, 2).reshape(b, -1, heads * dim_head)

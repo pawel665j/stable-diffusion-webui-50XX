@@ -9,6 +9,9 @@ localizations = {}
 def list_localizations(dirname):
     localizations.clear()
 
+    if not os.path.isdir(dirname):
+        return
+
     for file in os.listdir(dirname):
         fn, ext = os.path.splitext(file)
         if ext.lower() != ".json":

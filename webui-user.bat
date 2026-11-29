@@ -6,7 +6,7 @@ set GIT=
 set VENV_DIR=
 set COMMANDLINE_ARGS=--cuda-malloc --skip-install --attention-sdpa --model-dtype-map model_dtype_map.json
 
-set FORGE_FP8_GEMM=0
+set FORGE_FP8_GEMM=1
 set FORGE_FP8_WEIGHT_SCALE=1
 
 @REM Uncomment following code to reference an existing A1111 checkout.

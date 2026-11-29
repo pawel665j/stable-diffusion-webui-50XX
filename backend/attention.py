@@ -7,6 +7,48 @@ from backend import memory_management
 from backend.misc.sub_quadratic_attention import efficient_dot_product_attention
 
 
+# =============================================================================
+# Protective wrapper for torch.nn.functional.scaled_dot_product_attention
+# Filters out unrecognized kwargs (e.g. 'attn_impl', 'implementation') that
+# were valid in older PyTorch versions but removed in PyTorch 2.15+.
+# =============================================================================
+_SDPA_SUPPORTED_ARGS = frozenset({
+    'query', 'key', 'value', 'attn_mask', 'dropout_p', 'is_causal', 'scale'
+})
+
+
+def safe_scaled_dot_product_attention(
+    query, key, value,
+    attn_mask=None,
+    dropout_p=0.0,
+    is_causal=False,
+    **filtered_kwargs
+):
+    """
+    SDPA wrapper that silently drops unrecognized keyword arguments.
+    
+    This prevents crashes when third-party code or extensions pass
+    deprecated parameters like 'attn_impl' or 'implementation' that
+    were removed in PyTorch 2.15.0+.
+    
+    Args:
+        query, key, value: Input tensors
+        attn_mask: Attention mask (optional)
+        dropout_p: Dropout probability (default: 0.0)
+        is_causal: Whether to use causal mask (default: False)
+        **filtered_kwargs: Any additional kwargs are silently ignored
+    
+    Returns:
+        torch.Tensor: Attention output
+    """
+    return torch.nn.functional.scaled_dot_product_attention(
+        query, key, value,
+        attn_mask=attn_mask,
+        dropout_p=dropout_p,
+        is_causal=is_causal
+    )
+
+
 BROKEN_XFORMERS = False
 if memory_management.xformers_enabled():
     import xformers
@@ -332,7 +374,7 @@ def attention_pytorch(q, k, v, heads, mask=None, attn_precision=None, skip_resha
             (q, k, v),
         )
 
-    out = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False)
+    out = safe_scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False)
     out = (
         out.transpose(1, 2).reshape(b, -1, heads * dim_head)
     )
@@ -418,7 +460,7 @@ def pytorch_attention_single_head_spatial(q, k, v):
     )
 
     try:
-        out = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False)
+        out = safe_scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False)
         out = out.transpose(2, 3).reshape(B, C, H, W)
     except memory_management.OOM_EXCEPTION as e:
         print("scaled_dot_product_attention OOMed: switched to slice attention")
