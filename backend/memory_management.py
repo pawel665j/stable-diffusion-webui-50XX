@@ -542,7 +542,11 @@ def unload_model_clones(model):
 def free_memory(memory_required, device, keep_loaded=[], free_all=False):
     # this check fully unloads any 'abandoned' models
     for i in range(len(current_loaded_models) - 1, -1, -1):
-        if sys.getrefcount(current_loaded_models[i].model) <= 2:
+        model_refcount = sys.getrefcount(current_loaded_models[i].model)
+        # Don't unload models that are actively being kept loaded
+        if current_loaded_models[i] in keep_loaded:
+            continue
+        if model_refcount <= 2:
             current_loaded_models.pop(i).model_unload(avoid_model_moving=True)
 
     if free_all:
@@ -630,9 +634,15 @@ def load_models_gpu(models, memory_required=0, hard_memory_preservation=0):
         loaded_model.compute_inclusive_exclusive_memory()
         total_memory_required[loaded_model.device] = total_memory_required.get(loaded_model.device, 0) + loaded_model.exclusive_memory + loaded_model.inclusive_memory * 0.25
 
+    # All currently loaded models should be kept in VRAM (residency)
+    # Only swap out models that aren't needed for current inference
+    all_loaded = list(current_loaded_models)
+
     for device in total_memory_required:
         if device != torch.device("cpu"):
-            free_memory(total_memory_required[device] * 1.3 + memory_to_free, device, models_already_loaded)
+            # Don't multiply by 1.3 — loaded models are already in VRAM
+            # Don't free memory that's already used by models we need to keep
+            free_memory(total_memory_required[device], device, all_loaded)
 
     for loaded_model in models_to_load:
         model = loaded_model.model
