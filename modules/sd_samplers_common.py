@@ -315,6 +315,40 @@ class Sampler:
                 if elapsed > 0:
                     px_per_sec = _gen_info['pixels'] / elapsed
                     print(f"[GEN] {_gen_info['log_prefix']} | {elapsed:.1f}s | {ms_per_step:.0f} ms/step | {px_per_sec:,.0f} px/sec")
+                    
+                    # Performance logging (50XX)
+                    try:
+                        from backend import perf_logger
+                        # Get model name from checkpoint
+                        try:
+                            import modules.sd_models as sd_models
+                            ckpt = sd_models.checkpoint_tiles()[0] if sd_models.checkpoint_tiles() else 'unknown'
+                            model_name = ckpt.split('(')[0].strip() if '(' in ckpt else ckpt
+                        except:
+                            model_name = 'unknown'
+                        
+                        width = _gen_info.get('width', 0)
+                        height = _gen_info.get('height', 0)
+                        
+                        stats = perf_logger.get_gpu_stats()
+                        fp8 = perf_logger.fp8_stats_from_patch()
+                        
+                        perf_logger.log_generation(
+                            model_name=model_name,
+                            steps=_gen_info['steps'],
+                            steps_per_sec=_gen_info['steps'] / elapsed,
+                            ms_per_step=ms_per_step,
+                            px_per_sec=px_per_sec,
+                            width=width,
+                            height=height,
+                            temperature=stats.get('temperature'),
+                            vram_used=stats.get('vram_used'),
+                            vram_total=stats.get('vram_total'),
+                            fp8_count=fp8.get('fp8_count', 0),
+                            bf16_count=fp8.get('bf16_count', 0),
+                        )
+                    except Exception as e:
+                        pass  # logging should never break generation
                 else:
                     print(f"[GEN] {_gen_info['log_prefix']} | N/A")
 

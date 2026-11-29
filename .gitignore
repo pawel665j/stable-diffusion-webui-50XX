@@ -57,3 +57,5 @@ trace.json
 coverage.xml
 **/tests/**/expectations
 .gigacode/
+/.tests/
+/logs/
