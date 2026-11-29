@@ -63,7 +63,7 @@ def get_safetensors_info(filepath):
             
             # Check for common prefixes to identify model type
             prefixes = {}
-            for k in keys[:200]:  # sample first 200 keys
+            for k in keys[:500]:  # sample more keys for better detection
                 parts = k.split('.')
                 if len(parts) >= 2:
                     prefix = '.'.join(parts[:2])
@@ -86,17 +86,118 @@ def get_safetensors_info(filepath):
             # Check for NF4
             has_nf4 = any('nf4' in str(d).lower() for d in dtypes.keys())
             
+            # Detect base_model (SD1.5 / SDXL / Flux) from key patterns
+            base_model = detect_base_model(keys, prefixes)
+            
+            # Detect resolution from key patterns (use all keys)
+            resolution = detect_resolution(keys)
+            
             return {
                 'keys': len(keys),
                 'dtypes': dtypes,
                 'has_fp8': has_fp8,
                 'has_nf4': has_nf4,
                 'model_type': model_type,
-                'sample_prefixes': dict(list(prefixes.items())[:10]),
+                'base_model': base_model,
+                'resolution': resolution,
+                'sample_prefixes': dict(list(prefixes.items())[:20]),
                 'metadata': metadata
             }
     except Exception as e:
         return {'error': str(e)}
+
+
+def detect_base_model(keys, prefixes):
+    """Detect base model type (SD1.5, SDXL, Flux) from key patterns."""
+    # Flux — already detected by double_blocks/single_blocks
+    if any(p.startswith('double_blocks') or p.startswith('single_blocks') for p in prefixes):
+        return 'Flux'
+    
+    # SDXL patterns:
+    # - has 'add_embedding' or 'add_time_embed' with large dims (768+ for SDXL)
+    # - has 'label_emb' for ADM
+    # - input_blocks has 12 levels (SDXL) vs 10 (SD1.5)
+    # - output_blocks has 12 levels (SDXL) vs 10 (SD1.5)
+    # - has 'down_blocks' with 3 resolutions (SDXL) vs 2 (SD1.5)
+    # - num_heads > 1 (SDXL uses 20 heads, SD1.5 uses 1)
+    
+    # Check for SDXL-specific patterns
+    has_sdxl_patterns = False
+    
+    # Pattern 1: add_embedding (SDXL uses CrossAttentionContextEmbedder)
+    if any('add_embedding' in k or 'add_time_embed' in k for k in keys):
+        has_sdxl_patterns = True
+    
+    # Pattern 2: label_emb (SDXL uses ADM)
+    if any('label_emb' in k for k in keys):
+        has_sdxl_patterns = True
+    
+    # Pattern 3: down_blocks with 3 levels (SDXL) vs 2 (SD1.5)
+    down_block_count = sum(1 for k in keys if k.startswith('down_blocks'))
+    if down_block_count >= 3:
+        has_sdxl_patterns = True
+    
+    # Pattern 4: input_blocks with 12 levels (SDXL) vs 10 (SD1.5)
+    input_block_count = sum(1 for k in keys if k.startswith('input_blocks'))
+    if input_block_count >= 12:
+        has_sdxl_patterns = True
+    
+    # Pattern 5: checkpointing with transformer blocks (SDXL has more)
+    transformer_block_count = sum(1 for k in keys if 'transformer_blocks' in k)
+    if transformer_block_count > 30:  # SDXL has ~30 blocks, SD1.5 has ~12
+        has_sdxl_patterns = True
+    
+    # Pattern 6: key naming — SDXL uses 'middle_block' with specific structure
+    if any(k.startswith('middle_block') for k in keys):
+        # Count middle_block layers
+        middle_layers = sum(1 for k in keys if k.startswith('middle_block'))
+        if middle_layers >= 6:  # SDXL has more layers
+            has_sdxl_patterns = True
+    
+    if has_sdxl_patterns:
+        return 'SDXL'
+    
+    # Default to SD1.5
+    return 'SD1.5'
+
+
+def detect_resolution(keys):
+    """Detect typical resolution from key patterns."""
+    # SD1.5: 512x512
+    # SDXL: 1024x1024
+    # Flux: 1024x1024 (but flexible)
+    
+    # Check for down_blocks — SDXL has 3 resolutions (1/4, 1/8, 1/16)
+    # SD1.5 has 2 resolutions (1/4, 1/8)
+    down_block_count = sum(1 for k in keys if k.startswith('down_blocks'))
+    if down_block_count >= 3:
+        return '1024'
+    
+    # Check for input_blocks — SDXL has 12 levels
+    input_block_count = sum(1 for k in keys if k.startswith('input_blocks'))
+    if input_block_count >= 12:
+        return '1024'
+    
+    # Check for middle_block layers — SDXL has more
+    middle_layers = sum(1 for k in keys if k.startswith('middle_block'))
+    if middle_layers >= 6:
+        return '1024'
+    
+    # Check transformer blocks count — SDXL has ~30, SD1.5 has ~12
+    transformer_block_count = sum(1 for k in keys if 'transformer_blocks' in k)
+    if transformer_block_count > 30:
+        return '1024'
+    
+    # Check for add_embedding (SDXL uses CrossAttentionContextEmbedder)
+    if any('add_embedding' in k or 'add_time_embed' in k for k in keys):
+        return '1024'
+    
+    # Check for label_emb (SDXL uses ADM)
+    if any('label_emb' in k for k in keys):
+        return '1024'
+    
+    # Default to SD1.5 resolution
+    return '512'
 
 
 def scan_checkpoint(filepath):
@@ -229,15 +330,28 @@ def generate_report(all_models):
     """Generate CSV and JSON reports."""
     timestamp = datetime.now().strftime('%Y-%m-%d')
     
-    # CSV report
+    # CSV report — extended fields
     csv_path = os.path.join(LOG_DIR, f'model_scan_{timestamp}.csv')
     with open(csv_path, 'w', encoding='utf-8') as f:
-        f.write('filename,type,size_mb,keys,has_fp8,has_nf4,model_type,dtypes,path\n')
+        f.write('filename,type,size_mb,keys,has_fp8,has_nf4,model_type,base_model,resolution,dtypes,trigger_words,author,source,compatible_samplers,tags,tested_ms_per_step,tested_px_per_sec,tested_quality,tested_temperature,path\n')
         for model in all_models:
             dtypes_str = json.dumps(model.get('dtypes', {}))
+            # Fill placeholder fields for manual editing
+            trigger_words = model.get('trigger_words', '')
+            author = model.get('author', '')
+            source = model.get('source', '')
+            compatible_samplers = model.get('compatible_samplers', '')
+            tags = model.get('tags', '')
+            tested_ms = model.get('tested_ms_per_step', '')
+            tested_px = model.get('tested_px_per_sec', '')
+            tested_quality = model.get('tested_quality', '')
+            tested_temp = model.get('tested_temperature', '')
+            
             f.write(f'"{model["filename"]}","{model["type"]}","{model["size_mb"]:.1f}",')
             f.write(f'"{model.get("keys", 0)}","{model.get("has_fp8", False)}","{model.get("has_nf4", False)}",')
-            f.write(f'"{model.get("model_type", "unknown")}","{dtypes_str}","{model["path"]}"\n')
+            f.write(f'"{model.get("model_type", "unknown")}","{model.get("base_model", "unknown")}","{model.get("resolution", "?")}",')
+            f.write(f'"{dtypes_str}","{trigger_words}","{author}","{source}","{compatible_samplers}","{tags}",')
+            f.write(f'"{tested_ms}","{tested_px}","{tested_quality}","{tested_temp}","{model["path"]}"\n')
     
     # JSON manifest
     json_path = os.path.join(LOG_DIR, f'model_manifest_{timestamp}.json')
@@ -246,6 +360,7 @@ def generate_report(all_models):
             'scan_date': datetime.now().isoformat(),
             'total_models': len(all_models),
             'by_type': {},
+            'by_base_model': {},
             'models': all_models
         }, f, indent=2, ensure_ascii=False)
     
@@ -280,6 +395,28 @@ def print_summary(all_models, csv_path=None, json_path=None):
         print(f'\n  By model type:')
         for mt, count in sorted(by_model_type.items()):
             print(f'    {mt:<15} {count:>4}')
+    
+    # By base_model (SD1.5, SDXL, Flux)
+    by_base_model = {}
+    for m in all_models:
+        bm = m.get('base_model', 'unknown')
+        by_base_model[bm] = by_base_model.get(bm, 0) + 1
+    
+    if any(by_base_model):
+        print(f'\n  By base model:')
+        for bm, count in sorted(by_base_model.items()):
+            print(f'    {bm:<15} {count:>4}')
+    
+    # By resolution
+    by_resolution = {}
+    for m in all_models:
+        res = m.get('resolution', '?')
+        by_resolution[res] = by_resolution.get(res, 0) + 1
+    
+    if any(by_resolution):
+        print(f'\n  By resolution:')
+        for res, count in sorted(by_resolution.items()):
+            print(f'    {res}x{res:<13} {count:>4}')
     
     # FP8 models
     fp8_models = [m for m in all_models if m.get('has_fp8')]
