@@ -186,6 +186,10 @@ def refresh_memory_management_settings(async_loading=None, inference_memory=None
     inference_memory = inference_memory if inference_memory is not None else shared.opts.forge_inference_memory
     pin_shared_memory = pin_shared_memory if pin_shared_memory is not None else shared.opts.forge_pin_shared_memory
 
+    # CLI flag has permanent priority — never overwrite a user-set --pin-shared-memory from UI
+    if hasattr(shared.cmd_opts, 'pin_shared_memory') and shared.cmd_opts.pin_shared_memory:
+        pin_shared_memory = 'Shared'
+
     # If model_memory is provided, calculate inference memory accordingly, otherwise use inference_memory directly
     if model_memory is None:
         model_memory = total_vram - inference_memory

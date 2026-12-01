@@ -315,6 +315,13 @@ class Sampler:
                 if elapsed > 0:
                     px_per_sec = _gen_info['pixels'] / elapsed
                     print(f"[GEN] {_gen_info['log_prefix']} | {elapsed:.1f}s | {ms_per_step:.0f} ms/step | {px_per_sec:,.0f} px/sec")
+
+                    # FP8 stats (50XX)
+                    try:
+                        from backend import fp8
+                        fp8.fp8_stats()
+                    except:
+                        pass
                     
                     # Performance logging (50XX)
                     try:
