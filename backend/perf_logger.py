@@ -114,12 +114,12 @@ def print_summary():
 
 
 def fp8_stats_from_patch():
-    """Get FP8 stats from fp8_patch module."""
+    """Get FP8 stats from backend.fp8 module."""
     try:
-        import backend.fp8_patch
+        from backend import fp8
         return {
-            'fp8_count': backend.fp8_patch._fp8_count,
-            'bf16_count': backend.fp8_patch._bf16_count,
+            'fp8_count': fp8._fp8_calls,
+            'bf16_count': fp8._fallback_calls,
         }
     except:
         return {}

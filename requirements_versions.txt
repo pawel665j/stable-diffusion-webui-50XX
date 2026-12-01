@@ -50,6 +50,10 @@ jsonmerge==1.8.0
 lark==1.1.2
 omegaconf==2.2.3
 
+# --- Quantization ---
+# gguf — кастомная версия в packages_3rdparty/gguf/ (не устанавливать из PyPI)
+# pip install gguf СЛОМАЕТ загрузку GGUF-моделей (нет методов bake/dequantize_pytorch)
+
 # --- Other ---
 clean-fid==0.1.35
 facexlib==0.3.0

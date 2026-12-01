@@ -148,10 +148,12 @@ class ForgeOperations:
                 super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
 
         def _forward_fp8(self, x):
-            """Try FP8 GEMM path. Returns None → fallback to BF16."""
-            if not self.use_fp8 or self.weight is None:
-                return None
-            if self.weight.dtype != torch.float8_e4m3fn:
+            """Try FP8 GEMM path. Returns None → fallback to BF16.
+            
+            fp8_linear проверяет: dtype, device, stride, LoRA, scale_weight.
+            Возвращает None → вызывающий делает BF16 fallback.
+            """
+            if self.weight is None:
                 return None
             return fp8_linear(self, x)
 

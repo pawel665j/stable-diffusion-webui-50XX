@@ -2,6 +2,11 @@ import torch
 
 
 def load_state_dict(model, sd, ignore_errors=[], log_name=None, ignore_start=None):
+    if not isinstance(sd, dict):
+        raise TypeError(
+            f'load_state_dict expects dict, got {type(sd).__name__}. '
+            f'Проверь: не присвоен ли результат in-place функции в state_dict?'
+        )
     missing, unexpected = model.load_state_dict(sd, strict=False)
     missing = [x for x in missing if x not in ignore_errors]
     unexpected = [x for x in unexpected if x not in ignore_errors]

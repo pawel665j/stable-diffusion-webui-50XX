@@ -10,82 +10,6 @@ from torch import nn
 from einops import rearrange, repeat
 from backend.attention import attention_function, safe_scaled_dot_product_attention
 from backend.utils import fp16_fix, tensor2parameter
-from backend import fp8 as fp8_module
-
-
-# =============================================================================
-# FP8Linear — FP8 только для pre-quantized весов (совместимо с fp8_patch.py)
-# =============================================================================
-class FP8Linear(nn.Module):
-    """
-    Linear layer that uses FP8 GEMM ONLY for pre-quantized FP8 weights.
-    BF16 weights fall back to regular BF16 linear (no quality loss).
-    
-    Compatible with fp8_patch.py which also only accelerates FP8 weights.
-    This ensures quality is never degraded — BF16 paths remain unchanged.
-    
-    On Blackwell (sm_120), FP8 weights get ~1.5-2x speedup.
-    BF16 weights use regular linear (same quality as without FP8).
-    """
-    
-    def __init__(self, in_features, out_features, bias=True, device=None, dtype=torch.bfloat16):
-        super().__init__()
-        self.in_features = in_features
-        self.out_features = out_features
-        
-        # Weights in original dtype (bf16 or float8)
-        self.weight = nn.Parameter(torch.empty(out_features, in_features, device=device, dtype=dtype))
-        if bias:
-            self.bias = nn.Parameter(torch.empty(out_features, device=device, dtype=dtype))
-        else:
-            self.register_parameter('bias', None)
-
-    def forward(self, x):
-        w = self.weight.data
-        device = w.device
-        
-        # Only use FP8 GEMM for pre-quantized FP8 weights
-        # BF16 weights → regular BF16 linear (no quality loss)
-        if w.dtype != torch.float8_e4m3fn:
-            return nn.functional.linear(x, w, self.bias)
-        
-        # Check if FP8 GEMM is available
-        if not fp8_module.fp8_supported(device):
-            return nn.functional.linear(x, w, self.bias)
-        
-        # Pre-quantized FP8 weights — use FP8 GEMM
-        weight_fp8 = w
-        weight_scale = torch.ones(1, device=device, dtype=torch.float32)
-        
-        # Quantize activations
-        x_flat = x.view(-1, x.shape[-1])
-        x_max = x_flat.abs().max().clamp(min=1e-12)
-        x_scale = (x_max / 448.0).to(torch.float32)
-        x_fp8 = (x_flat / x_scale.to(x.dtype)).clamp(-448, 447).to(torch.float8_e4m3fn)
-        
-        # Native FP8 GEMM via Tensor Cores
-        out = torch._scaled_mm(
-            x_fp8,
-            weight_fp8.t(),
-            scale_a=x_scale,
-            scale_b=weight_scale,
-            out_dtype=x.dtype
-        )
-        
-        # Some PyTorch versions return tuple (result, None)
-        if isinstance(out, tuple):
-            out = out[0]
-        
-        # Ensure output is in correct dtype
-        if out.dtype != x.dtype:
-            out = out.to(x.dtype)
-            
-        out = out.view(*x.shape[:-1], self.out_features)
-        
-        if self.bias is not None:
-            out = out + self.bias.to(out.dtype)
-            
-        return out
 
 
 def attention(q, k, v, pe):
@@ -220,9 +144,9 @@ class SelfAttention(nn.Module):
         super().__init__()
         self.num_heads = num_heads
         head_dim = dim // num_heads
-        self.qkv = FP8Linear(dim, dim * 3, bias=qkv_bias, dtype=torch.bfloat16)
+        self.qkv = nn.Linear(dim, dim * 3, bias=qkv_bias)
         self.norm = QKNorm(head_dim)
-        self.proj = FP8Linear(dim, dim, bias=True, dtype=torch.bfloat16)
+        self.proj = nn.Linear(dim, dim, bias=True)
 
     def forward(self, x, pe):
         qkv = self.qkv(x)
@@ -247,7 +171,7 @@ class Modulation(nn.Module):
         super().__init__()
         self.is_double = double
         self.multiplier = 6 if double else 3
-        self.lin = FP8Linear(dim, self.multiplier * dim, bias=True, dtype=torch.bfloat16)
+        self.lin = nn.Linear(dim, self.multiplier * dim, bias=True)
 
     def forward(self, vec):
         out = self.lin(nn.functional.silu(vec))[:, None, :].chunk(self.multiplier, dim=-1)
@@ -265,18 +189,18 @@ class DoubleStreamBlock(nn.Module):
         self.img_attn = SelfAttention(dim=hidden_size, num_heads=num_heads, qkv_bias=qkv_bias)
         self.img_norm2 = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
         self.img_mlp = nn.Sequential(
-            FP8Linear(hidden_size, mlp_hidden_dim, bias=True, dtype=torch.bfloat16),
+            nn.Linear(hidden_size, mlp_hidden_dim, bias=True),
             nn.GELU(approximate="tanh"),
-            FP8Linear(mlp_hidden_dim, hidden_size, bias=True, dtype=torch.bfloat16),
+            nn.Linear(mlp_hidden_dim, hidden_size, bias=True),
         )
         self.txt_mod = Modulation(hidden_size, double=True)
         self.txt_norm1 = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
         self.txt_attn = SelfAttention(dim=hidden_size, num_heads=num_heads, qkv_bias=qkv_bias)
         self.txt_norm2 = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
         self.txt_mlp = nn.Sequential(
-            FP8Linear(hidden_size, mlp_hidden_dim, bias=True, dtype=torch.bfloat16),
+            nn.Linear(hidden_size, mlp_hidden_dim, bias=True),
             nn.GELU(approximate="tanh"),
-            FP8Linear(mlp_hidden_dim, hidden_size, bias=True, dtype=torch.bfloat16),
+            nn.Linear(mlp_hidden_dim, hidden_size, bias=True),
         )
 
     def forward(self, img, txt, vec, pe):
@@ -348,8 +272,8 @@ class SingleStreamBlock(nn.Module):
         head_dim = hidden_size // num_heads
         self.scale = qk_scale or head_dim ** -0.5
         self.mlp_hidden_dim = int(hidden_size * mlp_ratio)
-        self.linear1 = FP8Linear(hidden_size, hidden_size * 3 + self.mlp_hidden_dim, bias=True, dtype=torch.bfloat16)
-        self.linear2 = FP8Linear(hidden_size + self.mlp_hidden_dim, hidden_size, bias=True, dtype=torch.bfloat16)
+        self.linear1 = nn.Linear(hidden_size, hidden_size * 3 + self.mlp_hidden_dim, bias=True)
+        self.linear2 = nn.Linear(hidden_size + self.mlp_hidden_dim, hidden_size, bias=True)
         self.norm = QKNorm(head_dim)
         self.hidden_size = hidden_size
         self.pre_norm = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
@@ -387,8 +311,8 @@ class LastLayer(nn.Module):
     def __init__(self, hidden_size, patch_size, out_channels):
         super().__init__()
         self.norm_final = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
-        self.linear = FP8Linear(hidden_size, patch_size * patch_size * out_channels, bias=True, dtype=torch.bfloat16)
-        self.adaLN_modulation = nn.Sequential(nn.SiLU(), FP8Linear(hidden_size, 2 * hidden_size, bias=True, dtype=torch.bfloat16))
+        self.linear = nn.Linear(hidden_size, patch_size * patch_size * out_channels, bias=True)
+        self.adaLN_modulation = nn.Sequential(nn.SiLU(), nn.Linear(hidden_size, 2 * hidden_size, bias=True))
 
     def forward(self, x, vec):
         shift, scale = self.adaLN_modulation(vec).chunk(2, dim=1)
