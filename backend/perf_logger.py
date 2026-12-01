@@ -119,7 +119,7 @@ def fp8_stats_from_patch():
         from backend import fp8
         return {
             'fp8_count': fp8._fp8_calls,
-            'bf16_count': fp8._fallback_calls,
+            'bf16_count': fp8._fb_calls,
         }
     except:
         return {}

@@ -49,7 +49,7 @@ _failures: dict[int, int] = {}
 _ones: dict[int, torch.Tensor] = {}
 _warned = False
 _fp8_calls = 0
-_fallback_calls = 0
+_fb_calls = 0
 
 
 def fp8_supported(device: torch.device) -> bool:
@@ -130,8 +130,7 @@ def fp8_linear(layer: torch.nn.Module, x: torch.Tensor) -> torch.Tensor | None:
         # unwrap tuple — _scaled_mm может вернуть (result, extra) на старых PyTorch
         if isinstance(out, tuple):
             out = out[0]
-        if POLICY.stats:
-            _fp8_calls += 1
+        _fp8_calls += 1
         return out.reshape(*shape[:-1], n)
 
     except Exception as exc:
@@ -142,15 +141,16 @@ def fp8_linear(layer: torch.nn.Module, x: torch.Tensor) -> torch.Tensor | None:
             _warned = True
         if _failures[idx] >= 3:
             _capable[idx] = False        # не платим исключениями на каждом вызове
-        if POLICY.stats:
-            _fallback_calls += 1
+        _fb_calls += 1
         return None
 
 
-def fp8_stats() -> None:
-    total = _fp8_calls + _fallback_calls
+def fp8_stats() -> str:
+    total = _fp8_calls + _fb_calls
     if not total:
-        print("[FP8] no calls recorded (stats выключены или inference не было)")
-        return
-    print(f"[FP8] {total} calls: FP8={_fp8_calls} ({_fp8_calls / total * 100:.1f}%), "
-          f"fallback={_fallback_calls}")
+        msg = "[GEN] FP8: no calls"
+        print(msg)
+        return msg
+    msg = f"[GEN] FP8 {_fp8_calls}/{total} ({_fp8_calls/total*100:.1f}%)"
+    print(msg)
+    return msg
