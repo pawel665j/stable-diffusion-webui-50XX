@@ -9,14 +9,12 @@ import backend.args
 import huggingface_guess
 
 from backend import memory_management
-from backend.model_dtype_config import get_dtype_for_model, detect_model_type_from_filename
+from backend.model_dtype_config import get_dtype_for_model
 from backend.bnb_support import bnb_available, bnb_reason
 from backend.quant_utils import restore_shapes, dequantize_bnb, normalize_keys, requantize_to_fp8, apply_weight_scales
 
 from diffusers import DiffusionPipeline
 from transformers import modeling_utils
-
-from backend import memory_management
 from backend.utils import read_arbitrary_config, load_torch_file, beautiful_print_gguf_state_dict_statics
 from backend.state_dict import try_filter_state_dict, load_state_dict
 from backend.operations import using_forge_operations
@@ -55,42 +53,12 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             comp._eventual_warn_about_too_long_sequence = lambda *args, **kwargs: None
             return comp
         if cls_name in ['AutoencoderKL']:
-            # Try loading from models/VAE/ if state_dict is empty
-            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
-                vae_dir = os.path.join(os.path.dirname(dir_path), 'models', 'VAE')
-                if os.path.isdir(vae_dir):
-                    latent_channels = guess.unet_config.get('in_channels', 4)
-                    path = _pick_vae(vae_dir, latent_channels)
-                    if path:
-                        state_dict = load_torch_file(path)
-                        print(f'Loading VAE from: {path}')
-            
-            # Auto-download VAE if still missing ( gated by FORGE_ALLOW_DOWNLOAD )
-            ALLOW_DOWNLOAD = os.environ.get('FORGE_ALLOW_DOWNLOAD', '0') != '0'
-            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
-                if not ALLOW_DOWNLOAD:
-                    vae_dir = os.path.join(os.path.dirname(dir_path), 'models', 'VAE')
-                    print('[loader] VAE not found. Set FORGE_ALLOW_DOWNLOAD=1 to enable auto-download.')
-                    assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have VAE state dict!'
-                else:
-                    from backend.auto_download import auto_download_missing_components
-                    print()
-                    print('[AUTO] VAE not found. Attempting auto-download...')
-                    success, msg = auto_download_missing_components(
-                        state_dict_keys=[],
-                        additional_modules=[],
-                        interactive=False
-                    )
-                    if success:
-                        print('[OK] VAE downloaded. Retrying load...')
-                        vae_dir = os.path.join(os.path.dirname(dir_path), 'models', 'VAE')
-                        latent_channels = guess.unet_config.get('in_channels', 4)
-                        path = _pick_vae(vae_dir, latent_channels)
-                        if path:
-                            state_dict = load_torch_file(path)
-                            print(f'Loading VAE from: {path}')
-            
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have VAE state dict!'
+            from backend.module_picker import ensure_component
+            # unet_target: 'unet' → SD1.5/SD2/SDXL (4ch), 'transformer' → FLUX/SD3.5/Chroma (16ch)
+            latent = 4 if guess.unet_target == 'unet' else 16
+            vae_dir = os.path.join(os.path.dirname(dir_path), 'models', 'VAE')
+            prefer = 'ae' if latent == 16 else ''
+            state_dict = ensure_component(state_dict, vae_dir, f'vae{latent}', 'VAE', prefer=prefer)
 
             config = IntegratedAutoencoderKL.load_config(config_path)
 
@@ -102,54 +70,13 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             load_state_dict(model, state_dict, ignore_start='loss.')
             return model
         if component_name.startswith('text_encoder') and cls_name in ['CLIPTextModel', 'CLIPTextModelWithProjection']:
-            # Try loading from models/CLIP/ if state_dict is empty (UNet-only models)
-            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
-                clip_dir = os.path.join(os.path.dirname(dir_path), 'models', 'CLIP')
-                if os.path.isdir(clip_dir):
-                    import safetensors.torch as st
-                    for fname in os.listdir(clip_dir):
-                        if fname.lower().endswith('.safetensors'):
-                            fpath = os.path.join(clip_dir, fname)
-                            try:
-                                loaded = st.load_file(fpath)
-                                if len(loaded) > 16:
-                                    print(f'Loading CLIP from: {fpath} ({len(loaded)} keys)')
-                                    state_dict = loaded
-                                    break
-                            except Exception as e:
-                                print(f'Failed to load {fname}: {e}')
-            
-            # Auto-download CLIP if still missing ( gated by FORGE_ALLOW_DOWNLOAD )
-            ALLOW_DOWNLOAD = os.environ.get('FORGE_ALLOW_DOWNLOAD', '0') != '0'
-            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
-                if not ALLOW_DOWNLOAD:
-                    print('[loader] CLIP not found. Set FORGE_ALLOW_DOWNLOAD=1 to enable auto-download.')
-                    assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have CLIP state dict!'
-                else:
-                    from backend.auto_download import auto_download_missing_components
-                    print()
-                    print('[AUTO] CLIP not found. Attempting auto-download...')
-                    success, msg = auto_download_missing_components(
-                        state_dict_keys=[],
-                        additional_modules=[],
-                        interactive=False
-                    )
-                    if success:
-                        print('[OK] CLIP downloaded. Retrying load...')
-                        import safetensors.torch as st
-                        for fname in os.listdir(clip_dir):
-                            if fname.lower().endswith('.safetensors'):
-                                fpath = os.path.join(clip_dir, fname)
-                                try:
-                                    loaded = st.load_file(fpath)
-                                    if len(loaded) > 16:
-                                        print(f'Loading CLIP from: {fpath} ({len(loaded)} keys)')
-                                        state_dict = loaded
-                                        break
-                                except:
-                                    pass
-            
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have CLIP state dict!'
+            from transformers import CLIPTextConfig, CLIPTextModel
+            config = CLIPTextConfig.from_pretrained(config_path)
+            from backend.module_picker import ensure_component
+
+            clip_dir = os.path.join(os.path.dirname(dir_path), 'models', 'CLIP')
+            kind = {768: 'clip_l', 1024: 'clip_h', 1280: 'clip_g'}.get(config.hidden_size, 'clip_l')
+            state_dict = ensure_component(state_dict, clip_dir, kind, 'CLIP')
 
             # Fix key prefixes: clip_l.safetensors uses 'text_model.*' but model expects 'transformer.text_model.*'
             fixed_state_dict = {}
@@ -166,9 +93,6 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 fixed.setdefault(k.replace('.wrapped.', '.'), v)  # канонический ключ выигрывает
             state_dict = fixed
 
-            from transformers import CLIPTextConfig, CLIPTextModel
-            config = CLIPTextConfig.from_pretrained(config_path)
-
             to_args = dict(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype())
 
             with modeling_utils.no_init_weights():
@@ -184,54 +108,9 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             return model
         if cls_name == 'T5EncoderModel':
-            # Try loading from models/CLIP/ if state_dict is empty (UNet-only models)
-            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
-                clip_dir = os.path.join(os.path.dirname(dir_path), 'models', 'CLIP')
-                if os.path.isdir(clip_dir):
-                    import safetensors.torch as st
-                    for fname in os.listdir(clip_dir):
-                        if 't5' in fname.lower() and fname.lower().endswith('.safetensors'):
-                            fpath = os.path.join(clip_dir, fname)
-                            try:
-                                loaded = st.load_file(fpath)
-                                if len(loaded) > 16:
-                                    print(f'Loading T5 from: {fpath} ({len(loaded)} keys)')
-                                    state_dict = loaded
-                                    break
-                            except Exception as e:
-                                print(f'Failed to load {fname}: {e}')
-            
-            # Auto-download T5 if still missing ( gated by FORGE_ALLOW_DOWNLOAD )
-            ALLOW_DOWNLOAD = os.environ.get('FORGE_ALLOW_DOWNLOAD', '0') != '0'
-            if not isinstance(state_dict, dict) or len(state_dict) <= 16:
-                if not ALLOW_DOWNLOAD:
-                    print('[loader] T5-XXL not found. Set FORGE_ALLOW_DOWNLOAD=1 to enable auto-download.')
-                    assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have T5 state dict!'
-                else:
-                    from backend.auto_download import auto_download_missing_components
-                    print()
-                    print('[AUTO] T5-XXL not found. Attempting auto-download...')
-                    success, msg = auto_download_missing_components(
-                        state_dict_keys=[],
-                        additional_modules=[],
-                        interactive=False
-                    )
-                    if success:
-                        print('[OK] T5 downloaded. Retrying load...')
-                        import safetensors.torch as st
-                        for fname in os.listdir(clip_dir):
-                            if 't5' in fname.lower() and fname.lower().endswith('.safetensors'):
-                                fpath = os.path.join(clip_dir, fname)
-                                try:
-                                    loaded = st.load_file(fpath)
-                                    if len(loaded) > 16:
-                                        print(f'Loading T5 from: {fpath} ({len(loaded)} keys)')
-                                        state_dict = loaded
-                                        break
-                                except:
-                                    pass
-            
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have T5 state dict!'
+            from backend.module_picker import ensure_component
+            clip_dir = os.path.join(os.path.dirname(dir_path), 'models', 'CLIP')
+            state_dict = ensure_component(state_dict, clip_dir, 't5', 'T5')
 
             # Fix key prefixes: T5 safetensors use 'encoder.*' but model expects 'transformer.encoder.*'
             fixed_state_dict = {}
@@ -414,54 +293,25 @@ def dequantize_bnb_state_dict(state_dict, model=None):
                 pass
 
     # Fix flattened shapes: some NF4 checkpoints store weights as [N, 1] instead of [M, N]
-    # This must run regardless of dequantized flag — tensors may already be dequantized
-    for k in list(state_dict.keys()):
-        v = state_dict[k]
-        if isinstance(v, torch.Tensor) and v.dim() == 2 and v.shape[1] == 1:
-            N = v.shape[0]
-            # Try common hidden sizes for transformer models
-            for d in [3072, 4096, 2048, 1024, 768, 512, 16384, 24576, 30720]:
-                if N % d == 0:
-                    M = N // d
-                    try:
-                        state_dict[k] = v.reshape(M, d)
-                        dequantized = True
-                    except RuntimeError:
-                        pass
-                    break
+    # Only run after actual dequantization — regular fp16/fp8 models never have [N,1] tensors
+    if dequantized:
+        for k in list(state_dict.keys()):
+            v = state_dict[k]
+            if isinstance(v, torch.Tensor) and v.dim() == 2 and v.shape[1] == 1:
+                N = v.shape[0]
+                for d in [3072, 4096, 2048, 1024, 768, 512, 16384, 24576, 30720]:
+                    if N % d == 0:
+                        M = N // d
+                        try:
+                            state_dict[k] = v.reshape(M, d)
+                        except RuntimeError:
+                            pass
+                        break
 
     if dequantized:
         print('[loader] Fixed NF4 flattened tensors from state dict')
 
     return state_dict
-
-
-def _pick_vae(vae_dir: str, latent_channels: int) -> str | None:
-    """Выбор VAE по числу латентных каналов. Читает только метаданные safetensors.
-
-    get_slice(...).get_shape() не читает данные вообще.
-    Для Flux нужен 16-канальный VAE, а не SD15-шный 4-канальный.
-    """
-    from safetensors import safe_open
-
-    for fname in sorted(os.listdir(vae_dir)):
-        if not fname.lower().endswith('.safetensors'):
-            continue
-        path = os.path.join(vae_dir, fname)
-        try:
-            with safe_open(path, framework='pt') as f:
-                keys = f.keys()
-                if len(keys) <= 16:
-                    continue
-                for key in ('decoder.conv_in.weight',
-                            'first_stage_model.decoder.conv_in.weight'):
-                    if key in keys:
-                        if int(f.get_slice(key).get_shape()[1]) == latent_channels:
-                            return path
-                        break
-        except Exception as exc:
-            print(f'[loader] skip VAE {fname}: {exc}')
-    return None
 
 
 def replace_state_dict(sd, asd, guess):
@@ -524,6 +374,17 @@ def replace_state_dict(sd, asd, guess):
         model_type = "flux"
     elif sd3_test_key in sd:
         model_type = "sd3"
+    elif any(k.startswith("transformer.") for k in sd.keys()):
+        # Hybrid FLUX-SD35 models with transformer.* prefix
+        # Detect from key patterns
+        if any("double_blocks" in k for k in sd.keys()):
+            model_type = "flux"
+        elif any("single_blocks" in k for k in sd.keys()):
+            model_type = "sd3"
+        else:
+            # Default to flux-like for transformer.* prefix models
+            model_type = "flux"
+            print(f'[loader] Detected transformer.* prefix model, using flux-like config')
 
     ##  prefixes used by various model types for CLIP-L
     prefix_L = {
@@ -726,9 +587,10 @@ def replace_state_dict(sd, asd, guess):
 
 
 def preprocess_state_dict(sd):
-    if not any(k.startswith("model.diffusion_model") for k in sd.keys()):
+    """Ensure all UNet keys have 'model.diffusion_model.' prefix."""
+    has_model_diffusion_prefix = any(k.startswith("model.diffusion_model") for k in sd.keys())
+    if not has_model_diffusion_prefix:
         sd = {f"model.diffusion_model.{k}": v for k, v in sd.items()}
-
     return sd
 
 
@@ -820,21 +682,18 @@ def forge_loader(sd, additional_state_dicts=None):
     else:
         local_path = os.path.join(dir_path, 'huggingface', repo_name)
     
-    # Check if local_path exists and contains model_index.json, otherwise use a minimal config
+    # Check if local_path exists and contains model_index.json
     model_index_path = os.path.join(local_path, 'model_index.json')
     if os.path.isfile(model_index_path):
         config: dict = DiffusionPipeline.load_config(local_path)
     else:
-        print(f'[GGUF/Unknown] Local config not found at {local_path}, using minimal diffusers config')
-        config = {
-            '_class_name': 'DiffusionPipeline',
-            '_diffusers_version': '0.20.0.dev0',
-            'unet': ['diffusers', 'UNet2DConditionModel'],
-            'scheduler': ['diffusers', 'EulerDiscreteScheduler'],
-            'vae': ['diffusers', 'AutoencoderKL'],
-            'text_encoder': ['transformers', 'CLIPTextModel'],
-            'tokenizer': ['transformers', 'CLIPTokenizer'],
-        }
+        repo_display = repo_name or estimated_config.huggingface_repo or '(unknown)'
+        raise RuntimeError(
+            f'No huggingface config for "{repo_display}". '
+            f'Create backend/huggingface/{repo_display}/model_index.json '
+            f'(or restore the directory). '
+            f'Silent SD1.5 fallback would miss text_encoder_2 (SDXL), T5 (FLUX), etc.'
+        )
     huggingface_components = {}
     for component_name, v in config.items():
         if isinstance(v, list) and len(v) == 2:

@@ -1,6 +1,5 @@
 import os
 import json
-import re
 import torch
 from typing import Dict, Optional
 
@@ -29,14 +28,19 @@ def load_model_dtype_config(config_path=None):
     _model_dtype_config = dict(DEFAULT_DTYPE_MAP)
     
     if config_path is None:
-        config_path = getattr(backend.args.args, 'model_dtype_map', None)
+        try:
+            import backend.args
+            ns = getattr(backend.args, 'args', None)
+            config_path = getattr(ns, 'model_dtype_map', None)
+        except Exception:
+            config_path = None
     
     if config_path and os.path.isfile(config_path):
         try:
             with open(config_path, 'r', encoding='utf-8') as f:
                 custom_config = json.load(f)
             if isinstance(custom_config, dict):
-                _model_dtype_config.update(custom_config)
+                _model_dtype_config.update({str(k).strip(): str(v).strip() for k, v in custom_config.items()})
                 print(f"Loaded model dtype config from {config_path}")
         except Exception as e:
             print(f"Warning: Failed to load model dtype config: {e}")
