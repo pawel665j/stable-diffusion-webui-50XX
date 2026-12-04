@@ -16,6 +16,32 @@ run.bat
 - **Python:** 3.11–3.12 (3.13 supported with warning)
 - **PyTorch:** 2.15.0+cu132
 
+## Verify Dependencies
+
+If the UI fails to start or crashes on launch, verify that your virtual environment has the correct package versions:
+
+```cmd
+.venv\Scripts\python.exe -m pip freeze | findstr /i "pillow gradio torch diffusers safetensors transformers"
+```
+
+Expected output:
+
+```
+diffusers==0.31.0
+gradio==4.40.0
+pillow==10.4.0
+safetensors==0.8.0
+torch==2.15.0+cu132
+torchvision==0.29.2+cu132
+transformers==4.48.0
+```
+
+If any version differs, reinstall from the pinned requirements:
+
+```cmd
+.venv\Scripts\python.exe -m pip install -r requirements_versions.txt --prefer-binary
+```
+
 ## Key Features
 
 ### FP8 GEMM for Blackwell (sm_120)
