@@ -139,9 +139,9 @@ function setupExtraNetworksForTab(tabname) {
             parent.appendChild(frag);
         };
 
-        search.addEventListener("input", function() {
+        search.addEventListener("input", debounce(function() {
             applyFilter();
-        });
+        }, 200));
         applySort();
         applyFilter();
 

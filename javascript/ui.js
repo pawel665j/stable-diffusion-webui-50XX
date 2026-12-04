@@ -427,6 +427,34 @@ function switchWidthHeight(tabname) {
 
 var onEditTimers = {};
 
+// Generic debounce utility - delays func call until after wait ms of inactivity
+function debounce(func, wait) {
+    var timeout;
+    return function() {
+        var context = this;
+        var args = arguments;
+        clearTimeout(timeout);
+        timeout = setTimeout(function() {
+            func.apply(context, args);
+        }, wait);
+    };
+}
+
+// Generic throttle utility - limits func execution to once per wait ms
+function throttle(func, wait) {
+    var timeout;
+    var previous = 0;
+    return function() {
+        var context = this;
+        var args = arguments;
+        var now = Date.now();
+        if (now - previous > wait) {
+            func.apply(context, args);
+            previous = now;
+        }
+    };
+}
+
 // calls func after afterMs milliseconds has passed since the input elem has been edited by user
 function onEdit(editId, elem, afterMs, func) {
     var edited = function() {

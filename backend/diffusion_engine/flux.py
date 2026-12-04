@@ -1,15 +1,20 @@
-import torch
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from modules.prompt_parser import SdConditioning
+
+import torch
 from huggingface_guess import model_list
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
-from backend.patcher.clip import CLIP
-from backend.patcher.vae import VAE
-from backend.patcher.unet import UnetPatcher
-from backend.text_processing.classic_engine import ClassicTextProcessingEngine
-from backend.text_processing.t5_engine import T5TextProcessingEngine
-from backend.args import dynamic_args
-from backend.modules.k_prediction import PredictionFlux
+
 from backend import memory_management
+from backend.args import dynamic_args
+from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.nn import flux_tools
+from backend.patcher.clip import CLIP
+from backend.patcher.unet import UnetPatcher
+from backend.patcher.vae import VAE
+from backend.text_processing.flux_engine import T5XXLEngine
+from backend.text_processing.sd_engine import ClipEngine
 
 
 class Flux(ForgeDiffusionEngine):
@@ -17,49 +22,22 @@ class Flux(ForgeDiffusionEngine):
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-        self.is_inpaint = False
 
-        clip = CLIP(
-            model_dict={
-                'clip_l': huggingface_components['text_encoder'],
-                't5xxl': huggingface_components['text_encoder_2']
-            },
-            tokenizer_dict={
-                'clip_l': huggingface_components['tokenizer'],
-                't5xxl': huggingface_components['tokenizer_2']
-            }
-        )
+        clip = CLIP(model_dict={"clip_l": huggingface_components["text_encoder"], "t5xxl": huggingface_components["text_encoder_2"]}, tokenizer_dict={"clip_l": huggingface_components["tokenizer"], "t5xxl": huggingface_components["tokenizer_2"]})
 
-        vae = VAE(model=huggingface_components['vae'])
+        vae = VAE(model=huggingface_components["vae"])
 
-        if 'schnell' in estimated_config.huggingface_repo.lower():
-            k_predictor = PredictionFlux(
-                mu=1.0
-            )
-        else:
-            k_predictor = PredictionFlux(
-                seq_len=4096,
-                base_seq_len=256,
-                max_seq_len=4096,
-                base_shift=0.5,
-                max_shift=1.15,
-            )
-            self.use_distilled_cfg_scale = True
+        self.use_distilled_cfg_scale = "schnell" not in estimated_config.huggingface_repo
+        k_predictor = self._get_predictor()
 
-        unet = UnetPatcher.from_model(
-            model=huggingface_components['transformer'],
-            diffusers_scheduler=None,
-            k_predictor=k_predictor,
-            config=estimated_config
-        )
+        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
 
-        self.text_processing_engine_l = ClassicTextProcessingEngine(
+        self.text_processing_engine_l = ClipEngine(
             text_encoder=clip.cond_stage_model.clip_l,
             tokenizer=clip.tokenizer.clip_l,
-            embedding_dir=dynamic_args['embedding_dir'],
-            embedding_key='clip_l',
+            embedding_dir=dynamic_args.embedding_dir,
+            embedding_key="clip_l",
             embedding_expected_shape=768,
-            emphasis_name=dynamic_args['emphasis_name'],
             text_projection=False,
             minimal_clip_skip=1,
             clip_skip=1,
@@ -67,48 +45,88 @@ class Flux(ForgeDiffusionEngine):
             final_layer_norm=True,
         )
 
-        self.text_processing_engine_t5 = T5TextProcessingEngine(
+        self.text_processing_engine_t5 = T5XXLEngine(
             text_encoder=clip.cond_stage_model.t5xxl,
             tokenizer=clip.tokenizer.t5xxl,
-            emphasis_name=dynamic_args['emphasis_name'],
         )
 
         self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
         self.forge_objects_original = self.forge_objects.shallow_copy()
         self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
 
+        # Страховка: если модель не имеет дополнительных каналов (mask/depth/canny),
+        # она НЕ inpaint — что бы там ни нафантазировал конфиг.
+        # Математика тензоров важнее эвристик.
+        if self.flux_extra_channels() == 0:
+            self.is_inpaint = False
+
     def set_clip_skip(self, clip_skip):
         self.text_processing_engine_l.clip_skip = clip_skip
 
     @torch.inference_mode()
-    def get_learned_conditioning(self, prompt: list[str]):
+    def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-        cond_l, pooled_l = self.text_processing_engine_l(prompt)
+        _, pooled_l = self.text_processing_engine_l(prompt)
         cond_t5 = self.text_processing_engine_t5(prompt)
         cond = dict(crossattn=cond_t5, vector=pooled_l)
 
         if self.use_distilled_cfg_scale:
-            distilled_cfg_scale = getattr(prompt, 'distilled_cfg_scale', 3.5) or 3.5
-            cond['guidance'] = torch.FloatTensor([distilled_cfg_scale] * len(prompt))
-            print(f'Distilled CFG Scale: {distilled_cfg_scale}')
-        else:
-            print('Distilled CFG Scale will be ignored for Schnell')
+            distilled_cfg_scale = getattr(prompt, "distilled_cfg_scale", 3.0) or 3.0
+            cond["guidance"] = torch.FloatTensor([distilled_cfg_scale] * len(prompt))
+            memory_management.logger.debug(f"Distilled CFG Scale: {distilled_cfg_scale}")
+
+        if not prompt.is_negative_prompt:
+            if not getattr(dynamic_args, 'kontext', False):
+                dynamic_args.ref_latents.clear()
+            else:
+                _references = [*self.ref_latents]
+                if self.ini_latent is not None:
+                    _references.insert(0, self.ini_latent)
+                    self.ini_latent = None
+                dynamic_args.ref_latents = _references.copy()
 
         return cond
 
     @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt):
-        token_count = len(self.text_processing_engine_t5.tokenize([prompt])[0])
+    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
+        token_count = len(self.text_processing_engine_t5.tokenize(prompt))
         return token_count, max(255, token_count)
 
     @torch.inference_mode()
-    def encode_first_stage(self, x):
-        sample = self.forge_objects.vae.encode(x.movedim(1, -1) * 0.5 + 0.5)
-        sample = self.forge_objects.vae.first_stage_model.process_in(sample)
-        return sample.to(x)
+    def encode_first_stage(self, x: torch.Tensor):
+        return super().encode_first_stage(x, multiple=16 if dynamic_args.kontext else 0)
+
+    # region FLUX.1 Fill / Depth / Canny (Remi; backend/nn/flux_tools.py)
+
+    def flux_extra_channels(self) -> int:
+        """Latent channels the transformer takes after the noise, LoRAs included: 0, 16 (Depth / Canny) or 80 (Fill)."""
+        return flux_tools.extra_channels(self.forge_objects.unet)
 
     @torch.inference_mode()
-    def decode_first_stage(self, x):
-        sample = self.forge_objects.vae.first_stage_model.process_out(x)
-        sample = self.forge_objects.vae.decode(sample).movedim(-1, 1) * 2.0 - 1.0
-        return sample.to(x)
+    def fill_concat_conditioning(self, source: torch.Tensor, mask: "torch.Tensor | None", latent: torch.Tensor) -> torch.Tensor:
+        """FLUX.1 Fill's concat conditioning: the masked image's latent and the 8 x 8-folded mask."""
+        return flux_tools.fill_conditioning(lambda x: self._encode_first_stage(x).float(), source, mask, latent)
+
+    @torch.inference_mode()
+    def control_latent(self, image: torch.Tensor) -> torch.Tensor:
+        """A Depth / Canny control image (B, 3, H, W in [0, 1]) as the latent the model concatenates."""
+        return self._encode_first_stage(image.float() * 2.0 - 1.0).float()
+
+    def fit_concat_condition(self, x: torch.Tensor, image_cond):
+        """The concat condition for this call (sampling_function): ``image_cond`` fitted to ``x``, a
+        default when none fits, or ``(image_cond, is_inpaint)`` unchanged for plain FLUX.1."""
+        channels = self.flux_extra_channels()
+        if channels == 0:
+            return image_cond, self.is_inpaint
+        process_in = self.forge_objects.vae.first_stage_model.process_in
+        cond, defaulted = flux_tools.fit_condition(image_cond, x, channels, lambda: flux_tools.default_condition(x, channels, process_in))
+        if getattr(self, "_flux_tools_logged", None) != (channels, defaulted):
+            self._flux_tools_logged = (channels, defaulted)
+            memory_management.logger.info(f"FLUX.1 tools: {channels} extra input channels ({'default' if defaulted else 'given'} {'image + mask' if channels == flux_tools.FILL_CHANNELS else 'control image'})")
+        if defaulted and not getattr(self, "_flux_tools_warned", False):
+            self._flux_tools_warned = True
+            what = "an image and mask (img2img inpaint)" if channels == flux_tools.FILL_CHANNELS else 'a control image (a ControlNet unit with a depth or canny preprocessor and Model "None")'
+            memory_management.logger.warning(f"FLUX.1 tools: this model takes {what}; none was given, so it runs without one")
+        return cond, True
+
+    # endregion

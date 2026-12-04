@@ -251,8 +251,9 @@ class PredictionFlow(AbstractPrediction):
 
 
 class PredictionDiscreteFlow(AbstractPrediction):
-    def __init__(self,  sigma_data=1.0, prediction_type='const',  shift=1.0, timesteps = 1000):
+    def __init__(self, sigma_data=1.0, prediction_type='const', shift=1.0, timesteps=1000, model_config=None):
         super().__init__(sigma_data=sigma_data, prediction_type=prediction_type)
+        self.model_config = model_config
         self.shift = shift
         ts = self.sigma(torch.arange(1, timesteps + 1, 1))
         self.register_buffer("sigmas", ts)
@@ -283,9 +284,10 @@ class PredictionDiscreteFlow(AbstractPrediction):
 
 
 class PredictionFlux(AbstractPrediction):
-    def __init__(self, seq_len=4096, base_seq_len=256, max_seq_len=4096, base_shift=0.5, max_shift=1.15, pseudo_timestep_range=10000, mu=None):
+    def __init__(self, seq_len=4096, base_seq_len=256, max_seq_len=4096, base_shift=0.5, max_shift=1.15, pseudo_timestep_range=10000, mu=None, model_config=None):
         super().__init__(sigma_data=1.0, prediction_type='const')
         self.mu = mu
+        self.model_config = model_config
         self.pseudo_timestep_range = pseudo_timestep_range
         self.apply_mu_transform(seq_len=seq_len, base_seq_len=base_seq_len, max_seq_len=max_seq_len, base_shift=base_shift, max_shift=max_shift, mu=mu)
 

@@ -5,8 +5,7 @@ Modified Stable Diffusion WebUI optimized for NVIDIA RTX 50xx Series (Blackwell,
 ## Quick Start
 
 ```bat
-REM 1. Run update.bat to sync latest changes
-REM 2. Run run.bat to launch
+run.bat
 ```
 
 ## System Requirements

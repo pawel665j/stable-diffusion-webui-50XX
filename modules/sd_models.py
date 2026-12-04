@@ -5,7 +5,7 @@ import sys
 import math
 import threading
 import enum
-
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import torch
 import re
 import safetensors.torch
@@ -178,9 +178,21 @@ def list_models():
     elif cmd_ckpt is not None and cmd_ckpt != shared.default_sd_model_file:
         print(f"Checkpoint in --ckpt argument not found (Possible it was moved to {model_path}: {cmd_ckpt}", file=sys.stderr)
 
-    for filename in model_list:
+    # Parallelize CheckpointInfo creation and registration
+    num_workers = min(8, max(2, (os.cpu_count() or 4) - 1))
+
+    def create_and_register(filename):
         checkpoint_info = CheckpointInfo(filename)
         checkpoint_info.register()
+        return filename
+
+    with ThreadPoolExecutor(max_workers=num_workers) as executor:
+        futures = [executor.submit(create_and_register, filename) for filename in model_list]
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                errors.report(f"Error loading model: {e}", exc_info=True)
 
 
 re_strip_checksum = re.compile(r"\s*\[[^]]+]\s*$")

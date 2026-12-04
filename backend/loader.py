@@ -4,7 +4,6 @@ import os
 import torch
 import logging
 import importlib
-import os
 
 import backend.args
 import huggingface_guess
@@ -162,6 +161,10 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 else:
                     fixed_state_dict[k] = v
             state_dict = fixed_state_dict
+            fixed = {}
+            for k, v in state_dict.items():
+                fixed.setdefault(k.replace('.wrapped.', '.'), v)  # канонический ключ выигрывает
+            state_dict = fixed
 
             from transformers import CLIPTextConfig, CLIPTextModel
             config = CLIPTextConfig.from_pretrained(config_path)
@@ -816,7 +819,22 @@ def forge_loader(sd, additional_state_dicts=None):
         local_path = os.path.join(dir_path, 'huggingface', 'flux1-dev')
     else:
         local_path = os.path.join(dir_path, 'huggingface', repo_name)
-    config: dict = DiffusionPipeline.load_config(local_path)
+    
+    # Check if local_path exists and contains model_index.json, otherwise use a minimal config
+    model_index_path = os.path.join(local_path, 'model_index.json')
+    if os.path.isfile(model_index_path):
+        config: dict = DiffusionPipeline.load_config(local_path)
+    else:
+        print(f'[GGUF/Unknown] Local config not found at {local_path}, using minimal diffusers config')
+        config = {
+            '_class_name': 'DiffusionPipeline',
+            '_diffusers_version': '0.20.0.dev0',
+            'unet': ['diffusers', 'UNet2DConditionModel'],
+            'scheduler': ['diffusers', 'EulerDiscreteScheduler'],
+            'vae': ['diffusers', 'AutoencoderKL'],
+            'text_encoder': ['transformers', 'CLIPTextModel'],
+            'tokenizer': ['transformers', 'CLIPTokenizer'],
+        }
     huggingface_components = {}
     for component_name, v in config.items():
         if isinstance(v, list) and len(v) == 2:

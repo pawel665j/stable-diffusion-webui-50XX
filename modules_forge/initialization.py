@@ -33,7 +33,14 @@ def initialize_forge():
 
     INITIALIZED = True
 
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), 'packages_3rdparty'))
+    # Ensure packages_3rdparty is at front of sys.path BEFORE any other imports
+    # This must happen before paths.py is imported to avoid duplicate entries
+    _packages_3rdparty_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'packages_3rdparty')
+    _packages_3rdparty_path = os.path.abspath(_packages_3rdparty_path)
+    
+    # Remove any existing references (avoid duplicates)
+    sys.path = [p for p in sys.path if os.path.abspath(p) != _packages_3rdparty_path]
+    sys.path.insert(0, _packages_3rdparty_path)
 
     bad_list = ['--lowvram', '--medvram', '--medvram-sdxl']
 

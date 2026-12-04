@@ -7,6 +7,17 @@ from modules import devices, paths, shared
 sd_vae_approx_models = {}
 
 
+def _model_flag(name, default=False):
+    return bool(getattr(shared.sd_model, name, default))
+
+
+def _is_webui_legacy_model():
+    fn = getattr(shared.sd_model, "is_webui_legacy_model", None)
+    if callable(fn):
+        return bool(fn())
+    return True
+
+
 class VAEApprox(nn.Module):
     def __init__(self, latent_channels=4):
         super(VAEApprox, self).__init__()
@@ -40,12 +51,12 @@ def download_model(model_path, model_url):
 
 
 def model():
-    if not shared.sd_model.is_webui_legacy_model():
+    if not _is_webui_legacy_model():
         return None
 
-    if shared.sd_model.is_sd3:
+    if _model_flag("is_sd3"):
         model_name = "vaeapprox-sd3.pt"
-    elif shared.sd_model.is_sdxl:
+    elif _model_flag("is_sdxl"):
         model_name = "vaeapprox-sdxl.pt"
     else:
         model_name = "model.pt"

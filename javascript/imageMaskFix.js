@@ -40,4 +40,4 @@ function imageMaskResize() {
 }
 
 onAfterUiUpdate(imageMaskResize);
-window.addEventListener('resize', imageMaskResize);
+window.addEventListener('resize', throttle(imageMaskResize, 100));

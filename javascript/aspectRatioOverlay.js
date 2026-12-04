@@ -90,9 +90,9 @@ onAfterUiUpdate(function() {
 					(e.parentElement.parentElement.parentElement.id == "img2img_height" && e.type == "number");
 
                 if ((is_width || is_height) && !e.classList.contains('scrollwatch')) {
-                    e.addEventListener('input', function(e) {
+                    e.addEventListener('input', throttle(function(e) {
                         dimensionChange(e, is_width, is_height);
-                    });
+                    }, 50));
                     e.classList.add('scrollwatch');
                 }
                 if (is_width) {

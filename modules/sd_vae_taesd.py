@@ -13,6 +13,17 @@ from modules import devices, paths_internal, shared
 sd_vae_taesd_models = {}
 
 
+def _model_flag(name, default=False):
+    return bool(getattr(shared.sd_model, name, default))
+
+
+def _is_webui_legacy_model():
+    fn = getattr(shared.sd_model, "is_webui_legacy_model", None)
+    if callable(fn):
+        return bool(fn())
+    return True
+
+
 def conv(n_in, n_out, **kwargs):
     return nn.Conv2d(n_in, n_out, 3, padding=1, **kwargs)
 
@@ -105,11 +116,13 @@ def download_model(model_path, model_url):
 
 
 def decoder_model():
-    if shared.sd_model.is_sd3:
+    if _model_flag("is_sd3"):
         model_name = "taesd3_decoder.pth"
-    elif not shared.sd_model.is_webui_legacy_model():   #   ideally would have 'is_flux'
+    elif _model_flag("is_flux"):
         model_name = "taef1_decoder.pth"
-    elif shared.sd_model.is_sdxl:
+    elif not _is_webui_legacy_model():
+        model_name = "taef1_decoder.pth"
+    elif _model_flag("is_sdxl"):
         model_name = "taesdxl_decoder.pth"
     else:
         model_name = "taesd_decoder.pth"
@@ -132,11 +145,13 @@ def decoder_model():
 
 
 def encoder_model():
-    if shared.sd_model.is_sd3:
+    if _model_flag("is_sd3"):
         model_name = "taesd3_encoder.pth"
-    elif not shared.sd_model.is_webui_legacy_model():   #   ideally would have 'is_flux'
+    elif _model_flag("is_flux"):
         model_name = "taef1_encoder.pth"
-    elif shared.sd_model.is_sdxl:
+    elif not _is_webui_legacy_model():
+        model_name = "taef1_encoder.pth"
+    elif _model_flag("is_sdxl"):
         model_name = "taesdxl_encoder.pth"
     else:
         model_name = "taesd_encoder.pth"

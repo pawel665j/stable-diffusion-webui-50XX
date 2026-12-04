@@ -2,6 +2,7 @@
 
 import sys
 import time
+import logging
 import psutil
 import torch
 import platform
@@ -10,6 +11,8 @@ from typing import Any
 from enum import Enum
 from backend import stream, utils
 from backend.args import args
+
+logger = logging.getLogger(__name__)
 
 
 cpu = torch.device('cpu')

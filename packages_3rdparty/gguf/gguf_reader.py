@@ -101,7 +101,7 @@ class GGUFReader:
             # If we get 0 here that means it's (probably) a GGUF file created for
             # the opposite byte order of the machine this script is running on.
             self.byte_order = 'S'
-            temp_version = temp_version.newbyteorder(self.byte_order)
+            temp_version = temp_version.byteswap().view(temp_version.dtype.newbyteorder('='))
         version = temp_version[0]
         if version not in READER_SUPPORTED_VERSIONS:
             raise ValueError(f'Sorry, file appears to be version {version} which we cannot handle')
@@ -145,11 +145,16 @@ class GGUFReader:
         count = int(count)
         itemsize = int(np.empty([], dtype = dtype).itemsize)
         end_offs = offset + itemsize * count
-        return (
-            self.data[offset:end_offs]
-            .view(dtype = dtype)[:count]
-            .newbyteorder(override_order or self.byte_order)
-        )
+        arr = self.data[offset:end_offs].view(dtype = dtype)[:count]
+        byte_order = override_order or self.byte_order
+        if byte_order == 'I':
+            return arr.view(arr.dtype.newbyteorder('='))
+        elif byte_order == 'S':
+            # Swap byte order
+            return arr.byteswap().view(arr.dtype.newbyteorder('='))
+        else:
+            # '<' or '>' - just set the byte order
+            return arr.view(arr.dtype.newbyteorder(byte_order))
 
     def _push_field(self, field: ReaderField, skip_sum: bool = False) -> int:
         if field.name in self.fields:

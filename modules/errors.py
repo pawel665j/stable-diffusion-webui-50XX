@@ -107,7 +107,7 @@ def check_versions():
     import torch
     import gradio
 
-    expected_torch_version = "2.3.1"
+    expected_torch_version = "2.15.0"
     expected_xformers_version = "0.0.27"
     expected_gradio_version = "4.40.0"
 

@@ -58,9 +58,9 @@ def get_cuda_version_from_gpu():
                 minor = int(cuda_ver.split(".")[1])
                 # CUDA 13.x -> cu128 (PyTorch 2.15+ supports CUDA 13.2/13.4)
                 if major >= 13:
-                    return "cu128"
+                    return "cu132"
                 elif major == 12 and minor >= 4:
-                    return "cu128"
+                    return "cu132"
                 elif major == 12:
                     return "cu124"
                 else:
@@ -90,7 +90,7 @@ def get_cuda_version_from_gpu():
 def get_torch_versions_from_requirements(requirements_file):
     """Parse torch and torchvision versions from requirements_versions.txt."""
     torch_version = "2.15.0"
-    torchvision_version = "0.20.0"
+    torchvision_version = "0.29.2"
     
     if not os.path.isfile(requirements_file):
         requirements_file = os.path.join(script_path, "requirements_versions.txt")
@@ -108,6 +108,24 @@ def get_torch_versions_from_requirements(requirements_file):
             pass
     
     return torch_version, torchvision_version
+
+
+def get_package_version_from_requirements(requirements_file, package_name):
+    """Parse a specific package version from requirements_versions.txt."""
+    if not os.path.isfile(requirements_file):
+        requirements_file = os.path.join(script_path, "requirements_versions.txt")
+    
+    if os.path.isfile(requirements_file):
+        try:
+            with open(requirements_file, "r", encoding="utf8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith(f"{package_name}=="):
+                        return line.split("==")[1]
+        except Exception:
+            pass
+    
+    return None
 
 
 def check_python_version():
@@ -433,9 +451,14 @@ def prepare_environment():
     torch_index_url = os.environ.get('TORCH_INDEX_URL', f"https://download.pytorch.org/whl/{cuda_version}")
     torch_command = os.environ.get('TORCH_COMMAND', f"pip install torch=={torch_version} torchvision=={torchvision_version} --extra-index-url {torch_index_url}")
 
-    xformers_package = os.environ.get('XFORMERS_PACKAGE', 'xformers==0.0.27')
-    clip_package = os.environ.get('CLIP_PACKAGE', "openai-clip")
-    openclip_package = os.environ.get('OPENCLIP_PACKAGE', "https://github.com/mlfoundations/open_clip/archive/bb6e834e9c70d9c27d0dc3ecedeebeaeb1ffad6b.zip")
+    # Read package versions from requirements_versions.txt
+    xformers_version = get_package_version_from_requirements(requirements_file, "xformers")
+    clip_version = get_package_version_from_requirements(requirements_file, "openai-clip")
+    openclip_version = get_package_version_from_requirements(requirements_file, "open-clip-torch")
+    
+    xformers_package = os.environ.get('XFORMERS_PACKAGE', f'xformers=={xformers_version}' if xformers_version else 'xformers')
+    clip_package = os.environ.get('CLIP_PACKAGE', f'openai-clip=={clip_version}' if clip_version else "openai-clip")
+    openclip_package = os.environ.get('OPENCLIP_PACKAGE', f'open-clip-torch=={openclip_version}' if openclip_version else "https://github.com/mlfoundations/open_clip/archive/bb6e834e9c70d9c27d0dc3ecedeebeaeb1ffad6b.zip")
 
     assets_repo = os.environ.get('ASSETS_REPO', "https://github.com/AUTOMATIC1111/stable-diffusion-webui-assets.git")
     # stable_diffusion_repo = os.environ.get('STABLE_DIFFUSION_REPO', "https://github.com/Stability-AI/stablediffusion.git")

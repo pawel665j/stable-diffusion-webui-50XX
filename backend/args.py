@@ -1,4 +1,5 @@
 import argparse
+import os
 
 parser = argparse.ArgumentParser()
 
@@ -66,7 +67,43 @@ parser.add_argument("--model-dtype-map", type=str, default=None, help="Path to J
 args = parser.parse_known_args()[0]
 
 # Some dynamic args that may be changed by webui rather than cmd flags.
-dynamic_args = dict(
-    embedding_dir='./embeddings',
-    emphasis_name='original'
-)
+class _DynamicArgs(dict):
+    """dict с доступом по атрибутам: dynamic_args.key и dynamic_args['key']
+    
+    Все ключи инициализируются пустыми значениями по умолчанию, чтобы
+    методы .clear(), .copy(), .update() работали без AttributeError.
+    """
+    def __init__(self, **kwargs):
+        defaults = {
+            'embedding_dir': './embeddings',
+            'emphasis_name': 'original',
+            'fp8_gemm': os.environ.get('FORGE_FP8_GEMM', '1') != '0',
+            'ref_latents': [],           # списки для ссылок/стеков
+            'kontext': False,
+            'is_referencing': False,
+            'edit': False,
+            'qwen_edit_single': False,
+            'image_slots': None,
+            'zimage': False,
+            'zimage_siglip': None,
+            'concat_latent': None,
+            'last_extra_generation_params': {},  # словари
+            'moss_reference_method': None,
+            'moss_ref_kv': None,
+            'lq_latent': [],
+            'context_handler': None,
+        }
+        defaults.update(kwargs)
+        super().__init__(defaults)
+
+    def __getattr__(self, key):
+        try:
+            return self[key]
+        except KeyError:
+            return None
+
+    def __setattr__(self, key, value):
+        self[key] = value
+
+
+dynamic_args = _DynamicArgs()

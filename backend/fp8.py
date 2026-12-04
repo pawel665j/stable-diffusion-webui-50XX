@@ -84,6 +84,10 @@ def quantize_activations(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return x8, s
 
 
+# Алиас для обратной совместимости с тестами и внешним кодом
+quantize_fp8 = quantize_activations
+
+
 def fp8_linear(layer: torch.nn.Module, x: torch.Tensor) -> torch.Tensor | None:
     """FP8 GEMM. None -> вызывающий делает BF16 fallback."""
     global _warned, _fp8_calls, _fb_calls

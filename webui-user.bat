@@ -4,7 +4,7 @@ set HF_ENDPOINT=https://hf-mirror.com
 set PYTHON=
 set GIT=
 set VENV_DIR=
-set COMMANDLINE_ARGS=--cuda-malloc --skip-install --attention-sdpa --model-dtype-map model_dtype_map.json
+set COMMANDLINE_ARGS=--cuda-malloc --attention-sdpa --model-dtype-map model_dtype_map.json --cuda-stream --pin-shared-memory
 
 set FORGE_FP8_GEMM=1
 set FORGE_FP8_WEIGHT_SCALE=1
